@@ -50,7 +50,9 @@ from .parser import (
     parse_loans,
     parse_login_form,
     parse_page,
+    parse_result_list,
     parse_search_form,
+    pick_result,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -249,8 +251,9 @@ class LibraryClient:
     async def _lookup_covers(self, page: AdisPage, loans: list[Loan]) -> tuple[AdisPage, dict[str, Lookup]]:
         """Search the catalog once per item like a user would (title + shelf mark + library).
 
-        Only a unique hit opens the full record directly; its ISBN and its cover image are taken.
-        Anything else (no hit, a result list) gives no ISBN. Errors stop the lookups but never the
+        A unique hit opens the full record directly; on a result list the entry with the loan's
+        title and statement of responsibility is opened (other editions share title and shelf mark).
+        Its ISBN/EAN and its cover image are taken. No hit or no clear entry gives no ISBN. Errors stop the lookups but never the
         update. Returns the last page (for the logout) and the results.
         """
         results: dict[str, Lookup] = {}
@@ -263,6 +266,9 @@ class LibraryClient:
                     _LOGGER.debug("Advanced search form not recognized")
                     break
                 page = await self._search(page, form, loan)
+                entry = pick_result(parse_result_list(page), loan.full_title)
+                if entry is not None:
+                    page = await self._click_link(page, entry.code)
                 result = results[loan.barcode] = await self._read_record(page)
                 _LOGGER.debug("Cover lookup for %s: %s, cover %s", loan.barcode, result.isbn or "no unique record", bool(result.cover))
         except LibraryError as err:

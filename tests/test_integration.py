@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.muenchner_stadtbibliothek.api import LibraryClient
-from custom_components.muenchner_stadtbibliothek.const import CONF_CARD_NUMBER, DOMAIN
+from custom_components.muenchner_stadtbibliothek.const import CONF_CARD_NUMBER, DOMAIN, LOOKUP_VERSION
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fake_adis import CARD, PASSWORD, FakeAdis, FakeSession  # noqa: E402
@@ -36,9 +36,10 @@ def fake():
         yield catalog
 
 
-async def _setup(hass: HomeAssistant) -> MockConfigEntry:
+async def _setup(hass: HomeAssistant, entry_id: str | None = None) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=entry_id,
         title="Testausweis",
         unique_id=CARD,
         data={CONF_CARD_NUMBER: CARD, CONF_PASSWORD: PASSWORD},
@@ -104,6 +105,20 @@ async def test_sensors_and_buttons(hass: HomeAssistant, fake) -> None:
     assert state.attributes["renewable"] is True
     assert set(state.attributes) >= {"barcode", "title", "due_date", "renewable", "renewed_today"}
     assert "isbn" not in state.attributes and "hint" not in state.attributes, "details only in the loans sensor"
+
+
+async def test_old_lookups_without_result_are_searched_again(hass: HomeAssistant, fake, hass_storage) -> None:
+    hass_storage[f"{DOMAIN}.old.isbn"] = {
+        "version": 1,
+        "key": f"{DOMAIN}.old.isbn",
+        "data": {
+            "00000100000001": {"isbn": None, "file": None},  # older search without result: once more
+            "00000100000002": {"isbn": None, "file": None, "v": LOOKUP_VERSION},  # current search: not again
+            "00000100000003": {"isbn": "9783000000057", "file": None},  # found: not again
+        },
+    }
+    await _setup(hass, "old")
+    assert [title for title, _, _ in fake.searches] == ["Der kleine Testdrache"]
 
 
 async def test_renew(hass: HomeAssistant, fake) -> None:

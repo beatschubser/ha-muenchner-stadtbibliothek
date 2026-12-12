@@ -23,6 +23,7 @@ from .const import (
     DOMAIN,
     KEEP_DATA_HOURS,
     LOOKUP_STORE_KEY,
+    LOOKUP_VERSION,
 )
 from .models import AccountData
 
@@ -51,8 +52,9 @@ class LibraryCoordinator(DataUpdateCoordinator[AccountData]):
         self.client = client
         self._renewing: set[str] = set()  # barcodes with a renewal in progress
         self._lookup_covers = entry.options.get(CONF_LOOKUP_COVERS, DEFAULT_LOOKUP_COVERS)
-        # cover lookups: barcode -> {"isbn": str | None, "file": cover file name | None}. Kept for good
-        # (also for returned items, so a book borrowed again needs no new search); every item is searched once.
+        # cover lookups: barcode -> {"isbn": str | None, "file": cover file name | None, "v": search version}.
+        # Kept for good (also for returned items, so a book borrowed again needs no new search); every item
+        # is searched once, items without a result once more after a better search (LOOKUP_VERSION).
         self._lookup_store: Store[dict[str, dict]] = Store(
             hass, STORAGE_VERSION, LOOKUP_STORE_KEY.format(entry_id=entry.entry_id)
         )
@@ -66,7 +68,7 @@ class LibraryCoordinator(DataUpdateCoordinator[AccountData]):
 
     async def _async_update_data(self) -> AccountData:
         try:
-            account = await self.client.async_fetch(set(self._lookups) if self._lookup_covers else None)
+            account = await self.client.async_fetch(self._known() if self._lookup_covers else None)
         except LibraryAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except LibraryError as err:
@@ -79,10 +81,14 @@ class LibraryCoordinator(DataUpdateCoordinator[AccountData]):
         if account.looked_up:
             for code, result in account.looked_up.items():
                 file = await self._save_cover(result.isbn, result.cover, result.content_type)
-                self._lookups[code] = {"isbn": result.isbn, "file": file}
+                self._lookups[code] = {"isbn": result.isbn, "file": file, "v": LOOKUP_VERSION}
             self._lookup_store.async_delay_save(lambda: self._lookups, 5)
         self._apply_lookups(account)
         return account
+
+    def _known(self) -> set[str]:
+        """Barcodes not to search: found earlier or searched with the current search version."""
+        return {code for code, value in self._lookups.items() if value.get("isbn") or value.get("v", 1) >= LOOKUP_VERSION}
 
     async def _save_cover(self, isbn: str | None, image: bytes | None, content_type: str | None) -> str | None:
         """Store a cover image once (by ISBN); returns its file name."""
