@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fake_adis import CARD, PASSWORD, FakeAdis, FakeSession  # noqa: E402
+from fake_adis import CARD, PASSWORD, FakeAdis, FakeSession, more_loans  # noqa: E402
 
 try:
     import aiohttp  # noqa: F401
@@ -149,6 +149,27 @@ def test_cover_lookup_once_per_item():
     fake3 = FakeAdis()
     run(fake3, lambda c: c.async_fetch(None))
     assert fake3.searches == []
+
+
+def test_title_cell_with_media_type_and_non_sorting_mark():
+    fake = FakeAdis(logged_in=True, view="loans", loans=more_loans())
+    loans = parser.parse_loans(parser.parse_page(fake.render(), "https://x/aDISWeb/x/app"))
+    book, game = loans
+    assert book.title == "Die Stadt der Tests" and book.author == "Erika Beispiel"
+    assert book.full_title == "Die Stadt der Tests / Erika Beispiel ; aus dem Englischen von Max Muster"
+    assert book.media_type is None and book.shelf_mark == "u BEI" and book.barcode == "00000100000004"
+    assert game.title == "Testspiel Deluxe" and game.media_type == "Konsolenspiel"
+    assert game.shelf_mark == "G 2" and game.barcode == "00000100000005" and game.author is None
+
+
+def test_cover_lookup_result_list_and_game():
+    fake = FakeAdis(loans=more_loans())
+    data = run(fake, lambda c: c.async_fetch(set()))
+    assert fake.searches == [("Die Stadt der Tests", "u BEI", "Testbibliothek"), ("Testspiel Deluxe", "G 2", "Testbibliothek")]
+    assert fake.opened == ["Die Stadt der Tests"], "the entry with the loan's statement, not the comic edition"
+    assert data.looked_up["00000100000004"].isbn == "9783000000040"
+    assert data.looked_up["00000100000005"].isbn == "0045496000001" and data.looked_up["00000100000005"].cover
+    assert not fake.logged_in
 
 
 def test_cover_lookup_continues_after_a_search_without_hit():

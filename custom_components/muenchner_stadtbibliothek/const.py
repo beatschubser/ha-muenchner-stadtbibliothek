@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "muenchner_stadtbibliothek"
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 # Library catalog (aDIS/BMS by aStec). Changeable in case the library moves the catalog.
 DEFAULT_BASE_URL = "https://ssl.muenchen.de"
@@ -32,6 +32,7 @@ COLUMN_TITLE = "Titel"
 COLUMN_HINT = "Hinweis"
 HINT_RENEWABLE = "verlängerbar"
 HINT_RENEWED_TODAY = "Heute verlängert"
+NON_SORT_MARK = "¬"  # marks leading articles that are skipped for sorting ("¬Die¬ Stadt der Haie")
 BUTTON_TO_OVERVIEW = "Zur Übersicht"
 BUTTON_ADVANCED_SEARCH = "Erweiterte Suche"
 BUTTON_SEARCH = "Suchen"
@@ -52,6 +53,8 @@ CONF_LOOKUP_COVERS = "lookup_covers"
 # stored cover lookups per config entry (the ".isbn" suffix is historical, renaming would lose the results)
 LOOKUP_STORE_KEY = DOMAIN + ".{entry_id}.isbn"
 DEFAULT_LOOKUP_COVERS = True
+# version of the search; stored lookups without a result from an older version are searched once more
+LOOKUP_VERSION = 2
 
 # Card served by the integration
 FRONTEND_URL = f"/{DOMAIN}_files"

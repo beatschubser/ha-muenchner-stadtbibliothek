@@ -4,7 +4,8 @@ Where the fields come from:
 - Loan: the loans table of the catalog (parser.parse_loans); isbn and cover_url are added
   by the coordinator from the stored cover lookups.
 - AccountData: one catalog session (api.LibraryClient.async_fetch / async_renew).
-- Lookup: one catalog search for a new item (title + shelf mark + library).
+- Lookup: one catalog search for a new item (title + shelf mark + library; on a result list
+  the entry with the same title and statement of responsibility).
 """
 
 from __future__ import annotations
@@ -22,13 +23,14 @@ class Loan:
     barcode: str  # "Mediennummer", identifies the item
     title: str
     author: str | None  # statement of responsibility from the title line (after " / "), not always a person
-    full_title: str  # title line as shown in the catalog
+    full_title: str  # title line as shown in the catalog (without the non-sorting marks)
     shelf_mark: str | None  # "Signatur"
     library: str
     due_date: date | None
     hint: str  # column "Hinweis", e.g. "verlängerbar - Stand 02.03.2030"
     renewable: bool
     checkbox: str | None = None  # value of the row checkbox, only valid for the page it came from
+    media_type: str | None = None  # e.g. "Konsolenspiel"; the catalog shows it only for non-books
     isbn: str | None = None  # ISBN-13/EAN from the catalog record, looked up once per item
     cover_url: str | None = None  # cover stored in Home Assistant (local URL)
 

@@ -76,16 +76,17 @@ Felder eines Eintrags in `loans`:
 | Feld | Inhalt |
 | --- | --- |
 | `barcode` | Mediennummer, verbindet Eintrag und Button |
-| `title` | Titel |
+| `title` | Titel (ohne die Sortierzeichen „¬“ des Katalogs) |
 | `author` | Verfasserangabe aus dem Katalog (Teil hinter „/“), nicht immer nur ein Name, z. B. „frei erzählt nach …“ |
-| `full_title` | Titelzeile wie im Katalog |
+| `full_title` | Titelzeile wie im Katalog (ohne „¬“) |
 | `shelf_mark` | Signatur |
 | `library` | Bibliothek |
 | `due_date` | Fälligkeit (`JJJJ-MM-TT`) |
 | `hint` | Spalte „Hinweis“ aus dem Katalog |
 | `renewable` | verlängerbar |
 | `renewed_today` | heute verlängert |
-| `isbn` | ISBN-13/EAN, wenn die Cover-Suche einen eindeutigen Treffer hatte |
+| `media_type` | Medienart, z. B. „Konsolenspiel“; der Katalog nennt sie nur bei Nicht-Büchern, sonst `null` |
+| `isbn` | ISBN-13 bzw. EAN (z. B. bei Spielen), wenn die Cover-Suche den Titel eindeutig gefunden hat |
 | `cover_url` | Cover, in Home Assistant gespeichert |
 
 Die Buttons tragen nur das, was eine Ausleihe kennzeichnet und für Automationen gebraucht wird. Die Attributnamen sind englisch.
@@ -180,6 +181,6 @@ actions:
 
 ## So funktioniert es
 
-Der Katalog läuft mit aDIS/BMS. Die Integration verhält sich wie ein Nutzer im Browser: Sie meldet sich über das normale Login-Formular an, öffnet die Kontoübersicht und die Ausleihen und meldet sich wieder ab. Zum Verlängern setzt sie genau ein Häkchen und klickt einmal auf „Markierte Medien verlängern“; der neue Stand kommt direkt aus der Antwortseite. Jede Seite hat 10 Sekunden Zeit, es gibt keine automatischen Wiederholungen. Ist der Katalog nicht erreichbar (z. B. nachts bei Wartungsarbeiten), bleiben die letzten Daten bis zu 24 Stunden erhalten; `fetched_at` zeigt, von wann sie stammen. Für die Cover sucht die Integration jedes neue Medium einmal über die erweiterte Suche und lädt dabei das Cover der Titelanzeige (drei Aufrufe pro Medium, höchstens 10 Medien pro Aktualisierung). Ergebnis und Cover werden dauerhaft gespeichert; bereits bekannte Medien werden nicht erneut gesucht.
+Der Katalog läuft mit aDIS/BMS. Die Integration verhält sich wie ein Nutzer im Browser: Sie meldet sich über das normale Login-Formular an, öffnet die Kontoübersicht und die Ausleihen und meldet sich wieder ab. Zum Verlängern setzt sie genau ein Häkchen und klickt einmal auf „Markierte Medien verlängern“; der neue Stand kommt direkt aus der Antwortseite. Jede Seite hat 10 Sekunden Zeit, es gibt keine automatischen Wiederholungen. Ist der Katalog nicht erreichbar (z. B. nachts bei Wartungsarbeiten), bleiben die letzten Daten bis zu 24 Stunden erhalten; `fetched_at` zeigt, von wann sie stammen. Für die Cover sucht die Integration jedes neue Medium einmal über die erweiterte Suche und lädt dabei das Cover der Titelanzeige (drei bis vier Aufrufe pro Medium, höchstens 10 Medien pro Aktualisierung). Liefert die Suche eine Trefferliste (z. B. weil eine Comic-Ausgabe dieselbe Signatur hat), öffnet sie den Eintrag mit gleichem Titel und gleicher Verfasserangabe. Ergebnis und Cover werden dauerhaft gespeichert; bereits bekannte Medien werden nicht erneut gesucht.
 
 Ausweisnummer und Passwort liegen im Konfigurationseintrag von Home Assistant und werden nur an `ssl.muenchen.de` gesendet.

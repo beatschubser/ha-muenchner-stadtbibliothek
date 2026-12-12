@@ -22,6 +22,7 @@ from .const import (
     COLUMN_TITLE,
     HINT_RENEWABLE,
     LINK_LOANS_PATTERN,
+    NON_SORT_MARK,
     TERM_CARD_VALID,
 )
 from .models import Loan
@@ -42,6 +43,7 @@ class AdisPage:
     action: str | None
     hidden: dict[str, str] = field(default_factory=dict)
     links: dict[str, str] = field(default_factory=dict)  # link text -> link code
+    anchors: dict[str, str] = field(default_factory=dict)  # link id (idfnN) -> link code
     buttons: dict[str, tuple[str, str | None]] = field(default_factory=dict)  # value -> (name, data-fld)
     submits: list[tuple[str, str, str | None]] = field(default_factory=list)  # all (name, value, data-fld) in order
     soup: BeautifulSoup | None = None
@@ -49,6 +51,11 @@ class AdisPage:
 
 def _text(tag: Tag | None) -> str:
     return " ".join(tag.get_text(" ", strip=True).split()) if tag else ""
+
+
+def clean(text: str) -> str:
+    """Catalog text without the non-sorting marks around leading articles ("¬Die¬ Stadt" -> "Die Stadt")."""
+    return " ".join(text.replace(NON_SORT_MARK, "").split())
 
 
 def _lines(tag: Tag) -> list[str]:
@@ -92,6 +99,8 @@ def parse_page(html: str, url: str) -> AdisPage:
         # handlers are named after the link id (idfn22 -> fn22); the binding is the fallback
         code = codes.get(anchor["id"][2:]) or bound.get(anchor["id"])
         text = _text(anchor)
+        if code:
+            page.anchors[anchor["id"]] = code
         if code and text:
             page.links.setdefault(text, code)
     return page
@@ -222,12 +231,16 @@ def parse_loans(page: AdisPage) -> list[Loan]:
         cells = row.find_all("td")
         if len(cells) < len(headers):
             continue
-        title_lines = _lines(cells[index[COLUMN_TITLE]])
-        if not title_lines:
+        # title cell: [media type]<br>title line<br>shelf mark<br>barcode (media type only for non-books)
+        lines = [clean(line) for line in _lines(cells[index[COLUMN_TITLE]])]
+        if not lines:
             continue
-        full_title = title_lines[0]
-        barcode = next((line for line in reversed(title_lines[1:]) if re.fullmatch(r"\d{6,}", line)), None)
-        shelf_mark = next((line for line in title_lines[1:] if line != barcode), None)
+        barcode = lines.pop() if len(lines) > 1 and re.fullmatch(r"\d{6,}", lines[-1]) else None
+        shelf_mark = lines.pop() if len(lines) > 1 else None
+        media_type = None
+        if len(lines) > 1 and re.fullmatch(r"\[.+\]", lines[0]):
+            media_type = lines.pop(0)[1:-1]
+        full_title = " ".join(lines)
         hint_lines = _lines(cells[index[COLUMN_HINT]]) if COLUMN_HINT in index else []
         hint = ", ".join(hint_lines)
         checkbox = row.find("input", attrs={"type": "checkbox"})
@@ -244,6 +257,7 @@ def parse_loans(page: AdisPage) -> list[Loan]:
                 hint=hint,
                 renewable=bool(hint_lines) and hint_lines[0].lower().startswith(HINT_RENEWABLE),
                 checkbox=checkbox.get("value") if checkbox else None,
+                media_type=media_type,
             )
         )
     return loans
@@ -307,6 +321,45 @@ def parse_search_form(page: AdisPage, field_options: tuple[str, ...], operator: 
     return SearchForm(fields, texts, library, rows, operators, submit)
 
 
+@dataclass
+class ResultEntry:
+    """One entry of a result list ("Trefferliste")."""
+
+    title: str
+    statement: str  # line below the title: statement of responsibility, edition, publisher
+    code: str  # link code of the title (opens the full record)
+
+
+def parse_result_list(page: AdisPage) -> list[ResultEntry]:
+    """Entries of a result list; empty on other pages."""
+    if page.soup is None:
+        return []
+    entries = []
+    for wrapper in page.soup.find_all("div", class_="rList_grid_wrapper"):
+        anchor = wrapper.select_one(".rList_titel a[id]")
+        code = page.anchors.get(anchor["id"]) if anchor else None
+        if not code:
+            continue
+        statement = next((_text(tag) for tag in wrapper.select(".rList_name") if _text(tag)), "")
+        entries.append(ResultEntry(clean(_text(anchor)), clean(statement), code))
+    return entries
+
+
+def _comparable(text: str) -> str:
+    return re.sub(r"[^\w]+", " ", clean(text).casefold()).strip()
+
+
+def pick_result(entries: list[ResultEntry], full_title: str) -> ResultEntry | None:
+    """The one entry with the loan's title and statement of responsibility (e.g. not the comic edition)."""
+    title, _, statement = full_title.partition(" / ")
+    matches = [
+        entry
+        for entry in entries
+        if _comparable(entry.title) == _comparable(title) and _comparable(entry.statement).startswith(_comparable(statement))
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _isbn10_to_13(isbn10: str) -> str:
     core = "978" + isbn10[:9]
     total = sum(int(d) * (1 if i % 2 == 0 else 3) for i, d in enumerate(core))
@@ -323,9 +376,11 @@ def parse_isbn(page: AdisPage) -> str | None:
         cell = header.find_next_sibling(["td", "dd"])
         if label in ("ISBN", "Nummer") and cell is not None and label not in values:
             values[label] = cell.get_text(" ")
-    ean = re.search(r"\b(97[89]\d{10})\b", values.get("Nummer", ""))
+    # books: ISBN-13 (978/979), other media such as games: any EAN-13
+    eans = re.findall(r"\b(\d{13})\b", values.get("Nummer", ""))
+    ean = next((e for e in eans if e.startswith(("978", "979"))), eans[0] if eans else None)
     if ean:
-        return ean.group(1)
+        return ean
     for token in re.findall(r"[0-9Xx][0-9Xx-]{8,16}", values.get("ISBN", "")):
         digits = token.replace("-", "").upper()
         if len(digits) == 13 and digits.isdigit():

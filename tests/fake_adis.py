@@ -19,10 +19,21 @@ SESSION = "_testsession"
 
 LINKS = {"Mein Konto": "*SBK", "Sitzung beenden": "*SE"}
 
-# Catalog records for the cover lookup: (title, shelf mark, library) -> list of EANs (one = unique hit)
+# Catalog records for the cover lookup: (title, shelf mark, library) -> hits (EAN, title, statement);
+# one hit opens the record, several give a result list
 RECORDS = {
-    ("Der kleine Testdrache", "k BEI", "Testbibliothek"): ["9783000000002"],
-    ("Kochen ohne Herd", "u KOC", "Testbibliothek"): ["9783000000019", "9783000000026"],  # two editions: no unique hit
+    ("Der kleine Testdrache", "k BEI", "Testbibliothek"): [("9783000000002", "Der kleine Testdrache", "")],
+    # two editions that look the same in the list: no clear entry
+    ("Kochen ohne Herd", "u KOC", "Testbibliothek"): [
+        ("9783000000019", "Kochen ohne Herd", "Testverlag"),
+        ("9783000000026", "Kochen ohne Herd", "Testverlag"),
+    ],
+    # a comic edition with the same shelf mark: the entry with the loan's statement is the one
+    ("Die Stadt der Tests", "u BEI", "Testbibliothek"): [
+        ("9783000000033", "Die Stadt der Tests : Comic-Roman", "Erika Beispiel ; mit Bildern von Paul Probe. - 1. Auflage. - Testverlag"),
+        ("9783000000040", "Die Stadt der Tests", "Erika Beispiel ; aus dem Englischen von Max Muster. - Testverlag"),
+    ],
+    ("Testspiel Deluxe", "G 2", "Testbibliothek"): [("0045496000001", "Testspiel Deluxe", "")],  # game: EAN, no ISBN
 }
 LIBRARIES = ["Bitte auswählen", "Allach", "Bogenhausen", "Giesing", "Hadern", "Laim", "Moosach", "Pasing", "Riem", "Sendling", "Testbibliothek", "Westend"]
 FIELDS = ["", "ISBN, ISSN, ISMN", "Person", "Signatur", "Titel"]
@@ -35,6 +46,7 @@ class FakeLoan:
     shelf_mark: str
     due: date
     hint_lines: list[str]
+    media_type: str = ""  # first line of the title cell for non-books, e.g. "[Konsolenspiel]"
 
 
 def default_loans() -> list[FakeLoan]:
@@ -42,6 +54,14 @@ def default_loans() -> list[FakeLoan]:
         FakeLoan("00000100000001", "Der kleine Testdrache / Erika Beispiel ; Bilder von Max Muster", "k BEI", date(2030, 3, 16), ["verlängerbar - Stand 02.03.2030"]),
         FakeLoan("00000100000002", "Kochen ohne Herd", "u KOC", date(2030, 3, 16), ["verlängerbar - Stand 02.03.2030"]),
         FakeLoan("00000100000003", "Reise zum Mond / Paul Probe", "b PRO", date(2030, 3, 22), ["nicht verlängerbar, vorgemerkt"]),
+    ]
+
+
+def more_loans() -> list[FakeLoan]:
+    """Items with a non-sorting mark, a result list with a comic edition, and a game."""
+    return [
+        FakeLoan("00000100000004", "¬Die¬ Stadt der Tests / Erika Beispiel ; aus dem Englischen von Max Muster", "u BEI", date(2030, 3, 20), ["verlängerbar - Stand 02.03.2030"]),
+        FakeLoan("00000100000005", "Testspiel Deluxe", "G 2", date(2030, 3, 25), ["Heute verlängert", "1 Verlängerung"], "[Konsolenspiel]"),
     ]
 
 
@@ -57,11 +77,12 @@ class FakeAdis:
     requests: list[str] = field(default_factory=list)
     renew_posts: int = 0
     searches: list[tuple[str, str, str]] = field(default_factory=list)
+    opened: list[str] = field(default_factory=list)  # titles opened from a result list
     cover_requests: list[tuple[str, str]] = field(default_factory=list)  # (path, referer)
     last_terms: tuple[str, str] = ("", "")
     cover_failures: int = 0  # number of cover requests answered with a server error (temporary problem)
     maintenance: bool = False  # start page without links, like the catalog at night
-    hits: list[str] = field(default_factory=list)
+    hits: list[tuple[str, str, str]] = field(default_factory=list)
 
     # ---- rendering ----------------------------------------------------------
 
@@ -110,7 +131,7 @@ class FakeAdis:
                 rows.append(
                     f'<tr><td><input type="checkbox" name="$RTable_checkbox[]" value="{value}" id="{value}"></td>'
                     f"<td>{loan.due:%d.%m.%Y}</td><td>Testbibliothek</td>"
-                    f"<td>{html.escape(loan.title)}<br>{loan.shelf_mark}<br>{loan.barcode}</td>"
+                    f"<td>{loan.media_type + '<br>' if loan.media_type else ''}{html.escape(loan.title)}<br>{loan.shelf_mark}<br>{loan.barcode}</td>"
                     f"<td>{'<br>'.join(loan.hint_lines)}</td></tr>"
                 )
             body = f"""<p>{self.message}</p><table class="rTable_table" id="resptable-1"><thead><tr>
@@ -120,14 +141,26 @@ class FakeAdis:
         if self.view == "advanced":
             return self._page("Erweiterte Suche - Katalog", self._advanced_form(self.last_terms), ["Suchen", "Wiederholen", "Leeren", "Suchen"])
         if self.view == "record":
-            ean = self.hits[0]
-            body = f"""<table><tr><th scope="row">Titel</th><td>Testtitel</td></tr>
-<tr><th scope="row">ISBN</th><td>{ean[3:6]}-{ean[6:12]}-{ean[12]} <br> {ean[3:12]}X</td></tr>
-<tr><th scope="row">Nummer</th><td>{ean} (Europäische Artikelnummerierung (EAN))</td></tr></table>
+            ean, title, _statement = self.hits[0]
+            isbn = f'<tr><th scope="row">ISBN</th><td>{ean[3:6]}-{ean[6:12]}-{ean[12]} <br> {ean[3:12]}X</td></tr>' if ean.startswith("978") else ""
+            body = f"""<table><tr><th scope="row">Titel</th><td>{html.escape(title)}</td></tr>
+{isbn}<tr><th scope="row">Nummer</th><td>{ean} (Europäische Artikelnummerierung (EAN))</td></tr></table>
 <aside><img src="/aDISWeb_kopac86/img/medien/buch.svg" alt="Buch"><img src="/vlb/cover/{ean}/m" alt=""></aside>"""
             return self._page("Vollanzeige - Katalog", body, ["Suchen", "Erweiterte Suche", "Bestellen/Vormerken"])
         if self.view == "results":
-            body = f"<p>Treffer: {len(self.hits)}</p>" + "".join(f"<div>Treffer {n}</div>" for n in range(len(self.hits)))
+            # structure of the real result list: one wrapper per entry, title link bound to a handler
+            entries, fns = [], []
+            for n, (_ean, title, statement) in enumerate(self.hits, start=40):
+                entries.append(
+                    f'<div class="rList_grid_wrapper"><div class="rList_grid"><div class="rList_col rList_num">{n - 39}</div>'
+                    f'<div class="rList_col rList_titel"><a href="#" id="idfn{n}">{html.escape(title)}</a></div>'
+                    f'<div class="rList_col rList_jahr">2030</div></div><div class="rList_grid">'
+                    f'<div class="rList_col rList_medium"><img alt="Band" src="/img/medien/buch.svg"></div>'
+                    f'<div class="rList_col rList_name">{html.escape(statement)}</div><div class="rList_col rList_sig">x</div></div>'
+                    f'<div class="rList_grid"><div class="rList_col rList_name"></div></div></div>'
+                )
+                fns.append(f'function fn{n}(e){{ e.preventDefault(); top.htmlOnLink("REC{n - 40}");}}')
+            body = f"<p>Treffer: {len(self.hits)}</p>{''.join(entries)}<script>{' '.join(fns)}</script>"
             return self._page("Trefferliste - Katalog", body, ["Suchen", "Erweiterte Suche"])
         return self._page("Katalog", "<p>Suche</p>", ["Suchen"])
 
@@ -214,6 +247,9 @@ class FakeAdis:
                 self.view = "loans"
             elif code == "*SE":
                 self.logged_in, self.view = False, "catalog"
+            elif code.startswith("REC") and self.view == "results":
+                self.hits, self.view = [self.hits[int(code[3:])]], "record"
+                self.opened.append(self.hits[0][1])
         elif self._pressed(form, "Erweiterte Suche"):
             self.view = "advanced"
         elif self._pressed(form, "Zur Übersicht"):

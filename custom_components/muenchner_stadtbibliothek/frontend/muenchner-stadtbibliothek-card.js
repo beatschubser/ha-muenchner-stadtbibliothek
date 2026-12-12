@@ -14,7 +14,7 @@
  *   appearance  auto | light | dark (default: auto = theme)
  */
 
-const VERSION = "1.0.2";
+const VERSION = "1.0.3";
 const DOMAIN = "muenchner_stadtbibliothek";
 const CARD_TYPE = "muenchner-stadtbibliothek-card";
 const DEFAULT_LOAN_DAYS = 28;
@@ -392,7 +392,7 @@ class MuenchnerStadtbibliothekCard extends HTMLElement {
     const ringLabel =
       loan.days === null ? "" : overdue ? t(hass, "overdue_short") : loan.days === 0 ? t(hass, "today") : loan.days === 1 ? t(hass, "day_left") : t(hass, "days_left", { n: loan.days });
     const dueText = loan.due ? t(hass, overdue ? "overdue" : "due", { date: formatDate(hass, loan.due) }) : "";
-    const meta = [loan.author, this._config.show_library !== false ? loan.library : null].filter(Boolean).join(" · ");
+    const meta = [loan.media_type, loan.author, this._config.show_library !== false ? loan.library : null].filter(Boolean).join(" · ");
 
     // round icon buttons; the text is in the aria-label and the tooltip
     let action = "";
